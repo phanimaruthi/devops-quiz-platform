@@ -1,22 +1,36 @@
 name: Deploy
 
-
+# Manual only: run it from the Actions tab after the cluster exists
 on:
   workflow_dispatch:
+    inputs:
+      image_tag:
+        description: "Image tag to deploy (a commit SHA). Leave empty to deploy this commit's images."
+        required: false
+        default: ""
 
 permissions:
-  id-token: write  
+  id-token: write   # needed to request the OIDC token
   contents: read
 
 env:
   AWS_REGION: us-east-1
   CLUSTER_NAME: devops-quiz
+  IMAGE_TAG: ${{ inputs.image_tag || github.sha }}
 
 jobs:
   deploy:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
+      # Fail early with a clear message if CI has not published this tag yet
+      - name: Check the images exist on Docker Hub
+        run: |
+          for img in devops-quiz-backend devops-quiz-frontend; do
+            docker manifest inspect "${{ secrets.DOCKERHUB_USERNAME }}/$img:$IMAGE_TAG" > /dev/null \
+              || { echo "::error::Image $img:$IMAGE_TAG not found. Wait for the CI run on this commit to finish."; exit 1; }
+          done
 
       - uses: aws-actions/configure-aws-credentials@v4
         with:
@@ -26,13 +40,14 @@ jobs:
       - name: Connect kubectl to the cluster
         run: aws eks update-kubeconfig --region "$AWS_REGION" --name "$CLUSTER_NAME"
 
-      - name: Apply manifests
-        run: kubectl apply -f k8s/
+      # The manifests in git say :latest. Pin the app images to the exact SHA on this runner only.
+      - name: Pin app images to the commit SHA
+        run: sed -i "s|\(devops-quiz-[a-z]*\):latest|\1:${IMAGE_TAG}|" k8s/backend.yaml k8s/frontend.yaml
 
-      # The manifests use the :latest tag, so applying unchanged YAML does not restart
-      # anything. Restarting makes the pods pull the newest images from Docker Hub.
-      - name: Restart app pods to pull the latest images
-        run: kubectl rollout restart deployment/backend-deployment deployment/frontend
+      - name: Apply manifests
+        run: |
+          grep -h "image:" k8s/*.yaml
+          kubectl apply -f k8s/
 
       - name: Wait for rollouts
         run: |

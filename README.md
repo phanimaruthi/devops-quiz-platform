@@ -93,8 +93,8 @@ published by GitHub Actions, and a manual workflow deploys the Kubernetes manife
 |------|-------|--------------|
 | Terraform | `terraform/` | VPC (2 public + 2 private subnets, one NAT gateway), EKS cluster with a managed node group and the EBS CSI driver, and an IAM role GitHub Actions can assume |
 | Kubernetes manifests | `k8s/` | Deployments and Services for the frontend, backend and Postgres, plus a 1 Gi volume claim for the database |
-| CI | `.github/workflows/ci.yaml` | Builds both images on every pull request and push; on a push to `main` it publishes them to Docker Hub |
-| CD | `.github/workflows/deploy.yaml` | Manual run: logs in to AWS with OIDC (no stored AWS keys), applies `k8s/`, restarts the app pods to pull the latest images and waits for the rollout |
+| CI | `.github/workflows/ci.yaml` | Lints (ruff, eslint, hadolint) and scans (gitleaks, trivy) in report-only mode. Builds each image once, scans it and, on a push to `main`, publishes that same image to Docker Hub tagged with the commit SHA (and `latest`) |
+| CD | `.github/workflows/deploy.yaml` | Manual run: checks the images for the commit exist, logs in to AWS with OIDC (no stored keys), pins the manifests to that commit SHA, applies `k8s/` and waits for the rollout. Enter an older SHA in the `image_tag` box to roll back |
 
 ### Create the infrastructure
 ```powershell
@@ -108,7 +108,7 @@ Terraform also stores the deploy role's ARN in the repository secret `AWS_ROLE_A
 The repository also needs the secrets `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN`.
 
 ### Deploy the app
-1. Let the **CI** workflow finish on `main` so the images are on Docker Hub.
+1. Let the **CI** workflow finish on `main` so the images for that commit are on Docker Hub.
 2. In the GitHub **Actions** tab, run **Deploy** on the `main` branch.
 3. The last step prints the frontend load balancer address; open it with `http://`.
 
